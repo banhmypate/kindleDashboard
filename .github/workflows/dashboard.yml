@@ -32,7 +32,9 @@ jobs:
         run: |
           mkdir site
           python dashboard.py --out site/dashboard.png --device pw2 \
-            --city "Hà Nội" --lat 21.0285 --lon 105.8542
+            --city "Hà Nội" --lat 21.0285 --lon 105.8542 \
+            --rss "https://vnexpress.net/rss/thoi-su.rss,https://vnexpress.net/rss/the-gioi.rss,https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss" \
+            --headlines 1
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

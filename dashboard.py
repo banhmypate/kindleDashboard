@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tạo ảnh dashboard (thời tiết + tin tức) cho màn hình Kindle.
+"""Tạo ảnh dashboard (thời tiết, lịch âm và tin tức) cho màn hình Kindle.
 
 Chạy một lần:      python dashboard.py
 Chạy dạng máy chủ: python dashboard.py --serve      (tự cập nhật và phát ảnh qua HTTP)
@@ -16,7 +16,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 DEVICES = {"pw2": (758, 1024), "pw3": (1072, 1448), "basic": (600, 800)}
 WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"]
-SHORT = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+SHORT_WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+NEWS_CATEGORIES = ("TIN THỜI SỰ", "TIN THẾ GIỚI", "TIN KHOA HỌC CÔNG NGHỆ")
 
 FONT_R = ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf",
           "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"]
@@ -57,42 +58,162 @@ def http_get(url):
 def fetch_weather(cfg):
     url = ("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m"
-           "&hourly=temperature_2m,precipitation_probability"
-           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-           "&timezone=auto&forecast_days=5") % (cfg["lat"], cfg["lon"])
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4"
+           "&timezone=auto") % (cfg["lat"], cfg["lon"])
     return json.loads(http_get(url))
 
 
-def fetch_news(cfg):
-    if not cfg["rss"]:
-        return []
+def fetch_air_quality(cfg):
+    url = ("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%s&longitude=%s"
+           "&current=us_aqi,pm2_5,pm10&timezone=auto") % (cfg["lat"], cfg["lon"])
     try:
-        root = ET.fromstring(http_get(cfg["rss"]))
-        titles = [i.findtext("title", "").strip() for i in root.iter("item")]
-        return [t for t in titles if t][:cfg["headlines"]]
+        current = json.loads(http_get(url))["current"]
+        if any(current.get(key) is None for key in ("us_aqi", "pm2_5", "pm10")):
+            print("Không lấy được chất lượng không khí: dữ liệu AQI hoặc bụi mịn không đầy đủ")
+            return None
+        return current
     except Exception as e:
-        print("Không lấy được tin tức:", e)
-        return []
+        print("Không lấy được chất lượng không khí:", e)
+        return None
+
+
+def fetch_news(cfg):
+    feeds = [feed.strip() for feed in cfg["rss"].split(",") if feed.strip()]
+    categories = []
+    for category, feed in zip(NEWS_CATEGORIES, feeds):
+        try:
+            root = ET.fromstring(http_get(feed))
+            titles = [item.findtext("title", "").strip() for item in root.iter("item")]
+            categories.append((category, [title for title in titles if title][:cfg["headlines"]]))
+        except Exception as e:
+            print("Không lấy được RSS %s: %s" % (feed, e))
+            categories.append((category, []))
+    categories.extend((category, []) for category in NEWS_CATEGORIES[len(categories):])
+    return categories
 
 
 def demo_data():
-    hours = [round(27 + 6 * math.sin((h - 9) / 24 * 2 * math.pi), 1) for h in range(24)]
-    pops = [10, 10, 10, 15, 20, 20, 25, 30, 30, 35, 40, 50, 60, 60, 55, 50, 40, 30, 25, 20, 20, 15, 10, 10]
-    base = datetime.now()
+    today = datetime.now().date()
     return {"utc_offset_seconds": 25200,
             "current": {"temperature_2m": 27.3, "apparent_temperature": 30.1, "relative_humidity_2m": 78,
                         "weather_code": 2, "wind_speed_10m": 11.5},
-            "hourly": {"temperature_2m": hours, "precipitation_probability": pops},
-            "daily": {"time": [(base + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(5)],
-                      "weather_code": [2, 61, 63, 3, 0],
-                      "temperature_2m_max": [31, 29, 28, 30, 32],
-                      "temperature_2m_min": [23, 22, 21, 22, 24],
-                      "precipitation_probability_max": [40, 70, 80, 30, 10]}}
+            "daily": {"time": [(today + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(4)],
+                      "weather_code": [2, 61, 3, 0],
+                      "temperature_2m_max": [31, 29, 30, 32],
+                      "temperature_2m_min": [23, 22, 22, 24]}}
 
 
-DEMO_NEWS = ["Đây là dòng tin mẫu số một, dùng để xem trước cách ngắt dòng trên màn hình Kindle",
-             "Tin mẫu thứ hai ngắn hơn", "Tin mẫu thứ ba, đủ dài để xuống dòng và kiểm tra việc cắt bớt chữ ở cuối",
-             "Tin mẫu thứ tư", "Tin mẫu thứ năm"]
+DEMO_AIR = {"us_aqi": 42, "pm2_5": 10.2, "pm10": 18.4}
+DEMO_NEWS = [
+    ("TIN THỜI SỰ", ["Tin mẫu về sự kiện nổi bật trong ngày"]),
+    ("TIN THẾ GIỚI", ["Tin mẫu về diễn biến quốc tế mới nhất"]),
+    ("TIN KHOA HỌC CÔNG NGHỆ", ["Tin mẫu về công nghệ mới và xu hướng số"]),
+]
+
+
+def lunar_date(date, timezone_hours=7):
+    """Trả về (ngày, tháng, năm âm, tháng nhuận) theo lịch âm Việt Nam."""
+    def jd_from_date(day, month, year):
+        a = (14 - month) // 12
+        y = year + 4800 - a
+        m = month + 12 * a - 3
+        jd = day + (153 * m + 2) // 5 + 365 * y + y // 4 - y // 100 + y // 400 - 32045
+        if jd < 2299161:
+            jd = day + (153 * m + 2) // 5 + 365 * y + y // 4 - 32083
+        return jd
+
+    def new_moon(k):
+        t = k / 1236.85
+        t2, t3 = t * t, t * t * t
+        dr = math.pi / 180
+        jd = (2415020.75933 + 29.53058868 * k + 0.0001178 * t2 - 0.000000155 * t3
+              + 0.00033 * math.sin((166.56 + 132.87 * t - 0.009173 * t2) * dr))
+        mean = (359.2242 + 29.10535608 * k - 0.0000333 * t2 - 0.00000347 * t3) * dr
+        anomaly = (306.0253 + 385.81691806 * k + 0.0107306 * t2 + 0.00001236 * t3) * dr
+        f = (21.2964 + 390.67050646 * k - 0.0016528 * t2 - 0.00000239 * t3) * dr
+        correction = ((0.1734 - 0.000393 * t) * math.sin(mean) + 0.0021 * math.sin(2 * mean)
+                      - 0.4068 * math.sin(anomaly) + 0.0161 * math.sin(2 * anomaly)
+                      - 0.0004 * math.sin(3 * anomaly) + 0.0104 * math.sin(2 * f)
+                      - 0.0051 * math.sin(mean + anomaly) - 0.0074 * math.sin(mean - anomaly)
+                      + 0.0004 * math.sin(2 * f + mean) - 0.0004 * math.sin(2 * f - mean)
+                      - 0.0006 * math.sin(2 * f + anomaly) + 0.0010 * math.sin(2 * f - anomaly)
+                      + 0.0005 * math.sin(2 * anomaly + mean))
+        delta_t = 0.001 + 0.000839 * t + 0.0002261 * t2 - 0.00000845 * t3
+        if t < -11:
+            delta_t -= 0.000025 * t2
+        return jd + correction - delta_t
+
+    def new_moon_day(k):
+        return int(new_moon(k) + 0.5 + timezone_hours / 24)
+
+    def sun_longitude(day_number):
+        t = (day_number - 0.5 - timezone_hours / 24 - 2451545.0) / 36525
+        t2 = t * t
+        dr = math.pi / 180
+        mean = 357.52910 + 35999.05030 * t - 0.0001559 * t2 - 0.00000048 * t2 * t
+        longitude = 280.46645 + 36000.76983 * t + 0.0003032 * t2
+        omega = 125.04 - 1934.136 * t
+        apparent = (longitude + (1.914600 - 0.004817 * t - 0.000014 * t2) * math.sin(mean * dr)
+                    + (0.019993 - 0.000101 * t) * math.sin(2 * mean * dr)
+                    + 0.000290 * math.sin(3 * mean * dr) - 0.00569
+                    - 0.00478 * math.sin(omega * dr))
+        return int(apparent / 30) % 12
+
+    def month_11(year):
+        k = int((jd_from_date(31, 12, year) - 2415021) / 29.530588853)
+        day = new_moon_day(k)
+        if sun_longitude(day) >= 9:
+            day = new_moon_day(k - 1)
+        return day
+
+    def leap_month_offset(start):
+        k = int((start - 2415021.076998695) / 29.530588853 + 0.5)
+        previous, month = 0, 1
+        arc = sun_longitude(new_moon_day(k + month))
+        while arc != previous and month < 14:
+            previous = arc
+            month += 1
+            arc = sun_longitude(new_moon_day(k + month))
+        return month - 1
+
+    day_number = jd_from_date(date.day, date.month, date.year)
+    k = int((day_number - 2415021.076998695) / 29.530588853)
+    start = new_moon_day(k + 1)
+    if start > day_number:
+        start = new_moon_day(k)
+    a11, b11 = month_11(date.year), 0
+    if a11 >= start:
+        lunar_year, a11, b11 = date.year, month_11(date.year - 1), a11
+    else:
+        lunar_year, b11 = date.year + 1, month_11(date.year + 1)
+    lunar_day = day_number - start + 1
+    diff = int((start - a11) / 29)
+    lunar_month, leap = diff + 11, 0
+    if b11 - a11 > 365:
+        leap_offset = leap_month_offset(a11)
+        if diff >= leap_offset:
+            lunar_month = diff + 10
+            if diff == leap_offset:
+                leap = 1
+    if lunar_month > 12:
+        lunar_month -= 12
+    if lunar_month >= 11 and diff < 4:
+        lunar_year -= 1
+    return lunar_day, lunar_month, lunar_year, leap
+
+
+def air_quality_label(aqi):
+    if aqi <= 50:
+        return "Tốt", "Không khí tốt, sinh hoạt ngoài trời bình thường."
+    if aqi <= 100:
+        return "Trung bình", "Người nhạy cảm nên hạn chế gắng sức ngoài trời."
+    if aqi <= 150:
+        return "Kém", "Nhóm nhạy cảm nên giảm thời gian ở ngoài trời."
+    if aqi <= 200:
+        return "Xấu", "Hạn chế hoạt động ngoài trời; đeo khẩu trang khi cần."
+    if aqi <= 300:
+        return "Rất xấu", "Tránh hoạt động ngoài trời, đóng cửa nếu có thể."
+    return "Nguy hại", "Ở trong nhà và hạn chế tiếp xúc không khí ngoài trời."
 
 
 # ---------------------------------------------------------------- vẽ
@@ -168,7 +289,7 @@ def wrap(d, text, f, maxw, maxlines):
     return lines
 
 
-def render(cfg, data, news):
+def render(cfg, data, air, news):
     W, H = cfg["width"], cfg["height"]
     k = W / 758
     S = lambda v: int(v * k)
@@ -177,79 +298,95 @@ def render(cfg, data, news):
     now = datetime.now(timezone(timedelta(seconds=data.get("utc_offset_seconds", 25200))))
     m = S(36)
 
-    # Đầu trang
-    d.text((m, S(22)), "%s, %s" % (WEEKDAYS[now.weekday()], now.strftime("%d/%m/%Y")), font=font(S(32), True), fill=0)
-    d.text((m, S(64)), cfg["city"], font=font(S(20)), fill=90)
-    text_right(d, W - m, S(70), "Cập nhật %s" % now.strftime("%H:%M"), font(S(18)), 90)
+    # Ngày dương và âm lịch
+    d.text((m, S(15)), "%s, %s" % (WEEKDAYS[now.weekday()], now.strftime("%d/%m/%Y")),
+           font=font(S(28), True), fill=0)
+    text_right(d, W - m, S(22), cfg["city"], font(S(20)), 90)
+    lunar_day, lunar_month, lunar_year, is_leap = lunar_date(now)
+    can = ["Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ", "Canh", "Tân", "Nhâm", "Quý"]
+    chi = ["Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi"]
+    year_name = can[(lunar_year + 6) % 10] + " " + chi[(lunar_year + 8) % 12]
+    lunar_label = "Âm lịch: %d/%d%s (%s)" % (
+        lunar_day, lunar_month, " nhuận" if is_leap else "", year_name)
+    d.text((m, S(62)), lunar_label, font=font(S(19), True), fill=0)
+    text_right(d, W - m, S(66), "Cập nhật %s" % now.strftime("%H:%M"), font(S(17)), 90)
     d.line([m, S(100), W - m, S(100)], fill=0, width=2)
 
     # Hiện tại
     cur = data["current"]
     desc, kind = wmo(cur["weather_code"])
     draw_icon(d, m + S(62), S(195), S(62), kind)
-    d.text((S(190), S(110)), "%.0f°" % cur["temperature_2m"], font=font(S(104), True), fill=0)
-    d.text((S(190), S(228)), desc, font=font(S(26), True), fill=0)
-    d.text((S(190), S(262)), "Cảm giác %.0f°   Ẩm %d%%   Gió %.0f km/h" % (
-        cur["apparent_temperature"], cur["relative_humidity_2m"], cur["wind_speed_10m"]), font=font(S(19)), fill=70)
+    d.text((S(190), S(110)), "%.0f°" % cur["temperature_2m"], font=font(S(96), True), fill=0)
+    d.text((S(190), S(216)), desc, font=font(S(24), True), fill=0)
+    d.text((m, S(276)), "Cảm giác %.0f°   Ẩm %d%%   Gió %.0f km/h" % (
+        cur["apparent_temperature"], cur["relative_humidity_2m"], cur["wind_speed_10m"]),
+        font=font(S(17)), fill=70)
 
-    # Biểu đồ nhiệt độ hôm nay (đường) và khả năng mưa (cột)
-    d.text((m, S(312)), "Hôm nay theo giờ", font=font(S(22), True), fill=0)
-    text_right(d, W - m, S(318), "đường: nhiệt độ, cột: khả năng mưa", font(S(15)), 110)
-    temps = data["hourly"]["temperature_2m"][:24]
-    pops = data["hourly"]["precipitation_probability"][:24]
-    x0, x1, y0, y1 = m + S(20), W - m - S(20), S(368), S(468)
-    lo, hi = min(temps), max(temps)
-    span = max(hi - lo, 1)
-    pts = [(x0 + (x1 - x0) * i / 23, y1 - (y1 - y0) * (t - lo) / span) for i, t in enumerate(temps)]
-    bb, bw = S(516), (x1 - x0) / 24 * .6
-    for i, p in enumerate(pops):
-        x = x0 + (x1 - x0) * i / 23
-        d.rectangle([x - bw / 2, bb - S(34) * p / 100, x + bw / 2, bb], fill=170)
-    d.line(pts, fill=0, width=max(2, S(3)))
-    h = now.hour
-    d.ellipse([pts[h][0] - S(6), pts[h][1] - S(6), pts[h][0] + S(6), pts[h][1] + S(6)], fill=0)
-    d.text((pts[temps.index(hi)][0] - S(14), pts[temps.index(hi)][1] - S(26)), "%.0f°" % hi, font=font(S(17)), fill=0)
-    d.text((pts[temps.index(lo)][0] - S(14), pts[temps.index(lo)][1] + S(6)), "%.0f°" % lo, font=font(S(17)), fill=0)
-    for hh in (0, 6, 12, 18, 23):
-        text_center(d, x0 + (x1 - x0) * hh / 23, bb + S(6), "%dh" % hh, font(S(16)), 90)
+    # Dự báo ba ngày tiếp theo
+    forecast_x = S(445)
+    d.line([S(425), S(112), S(425), S(294)], fill=170, width=1)
+    d.text((forecast_x, S(116)), "3 NGÀY TỚI", font=font(S(18), True), fill=0)
+    daily = data.get("daily", {})
+    forecast_dates = daily.get("time", [])[1:4]
+    for i, date_text in enumerate(forecast_dates):
+        y = S(151 + i * 47)
+        day = datetime.strptime(date_text, "%Y-%m-%d")
+        day_label = "%s %s" % (SHORT_WEEKDAYS[day.weekday()], day.strftime("%d/%m"))
+        draw_icon(d, S(463), y + S(14), S(17), wmo(daily["weather_code"][i + 1])[1])
+        d.text((S(487), y), day_label, font=font(S(16), True), fill=0)
+        text_right(d, W - m, y, "%.0f°/%.0f°" % (
+            daily["temperature_2m_max"][i + 1], daily["temperature_2m_min"][i + 1]),
+            font(S(16)), 70)
+    if not forecast_dates:
+        d.text((forecast_x, S(160)), "Chưa có dự báo", font=font(S(16)), fill=90)
 
-    # 5 ngày tới
-    d.line([m, S(556), W - m, S(556)], fill=170, width=1)
-    dy = data["daily"]
-    colw = (W - 2 * m) / 5
-    for i in range(5):
-        xc = m + colw * (i + .5)
-        day = datetime.strptime(dy["time"][i], "%Y-%m-%d")
-        label = "Hôm nay" if i == 0 else SHORT[day.weekday()]
-        text_center(d, xc, S(572), label, font(S(20), True), 0)
-        draw_icon(d, xc, S(642), S(30), wmo(dy["weather_code"][i])[1])
-        text_center(d, xc, S(690), "%.0f° / %.0f°" % (dy["temperature_2m_max"][i], dy["temperature_2m_min"][i]), font(S(20)), 0)
-        text_center(d, xc, S(720), "mưa %d%%" % dy["precipitation_probability_max"][i], font(S(16)), 100)
+    if air is None:
+        d.text((m, S(316)), "Chất lượng không khí: chưa có dữ liệu", font=font(S(20), True), fill=0)
+        d.text((m, S(346)), "Khuyến cáo: hiện chưa thể đánh giá chất lượng không khí.", font=font(S(18)), fill=70)
+    else:
+        aqi = air["us_aqi"]
+        quality, advice = air_quality_label(aqi)
+        d.text((m, S(316)), "Không khí: AQI %d - %s   PM2.5 %.1f   PM10 %.1f µg/m³" % (
+            aqi, quality, air["pm2_5"], air["pm10"]), font=font(S(19), True), fill=0)
+        advice_lines = wrap(d, "Khuyến cáo: " + advice, font(S(18)), W - 2 * m, 2)
+        for i, line in enumerate(advice_lines):
+            d.text((m, S(346) + i * S(24)), line, font=font(S(18)), fill=70)
 
     # Tin tức
-    if news:
-        d.line([m, S(758), W - m, S(758)], fill=0, width=2)
-        d.text((m, S(770)), "Tin mới", font=font(S(22), True), fill=0)
-        y = S(806)
-        f = font(S(19))
-        for t in news:
-            lines = wrap(d, t, f, W - 2 * m - S(16), 2)
-            if y + S(25) * len(lines) > H - S(34):
+    d.line([m, S(400), W - m, S(400)], fill=0, width=2)
+    d.text((m, S(416)), "Tin mới", font=font(S(27), True), fill=0)
+    y = S(460)
+    category_font = font(S(17), True)
+    headline_font = font(S(22))
+    section_bottom = H - S(38)
+    for index, (category, titles) in enumerate(news):
+        remaining_sections = len(news) - index - 1
+        d.line([m, y, W - m, y], fill=190, width=1)
+        y += S(8)
+        d.text((m, y), category, font=category_font, fill=85)
+        y += S(23)
+        titles = titles or ["Chưa có tin mới"]
+        for title in titles:
+            lines = wrap(d, title, headline_font, W - 2 * m - S(20), 2)
+            item_height = S(26) * len(lines) + S(5)
+            if y + item_height > section_bottom - remaining_sections * S(43):
                 break
-            d.ellipse([m, y + S(9), m + S(6), y + S(15)], fill=0)
-            for ln in lines:
-                d.text((m + S(16), y), ln, font=f, fill=0)
-                y += S(25)
-            y += S(8)
-    text_center(d, W / 2, H - S(26), "Dữ liệu: Open-Meteo", font(S(14)), 140)
+            for line in lines:
+                d.text((m, y), line, font=headline_font, fill=0)
+                y += S(26)
+            y += S(5)
+
+    text_center(d, W / 2, H - S(26), "Thời tiết & AQI: Open-Meteo  |  Tin: VnExpress", font(S(14)), 140)
     return img
 
 
 # ---------------------------------------------------------------- chạy
 def build(cfg, out, demo=False):
     data = demo_data() if demo else fetch_weather(cfg)
-    news = DEMO_NEWS[:cfg["headlines"]] if demo and cfg["rss"] else ([] if demo else fetch_news(cfg))
-    img = render(cfg, data, news)
+    air = DEMO_AIR if demo else fetch_air_quality(cfg)
+    news = DEMO_NEWS if demo and cfg["rss"] else (
+        [(category, []) for category in NEWS_CATEGORIES] if demo else fetch_news(cfg))
+    img = render(cfg, data, air, news)
     tmp = out + ".tmp"
     img.save(tmp, format="PNG")
     os.replace(tmp, out)
@@ -288,8 +425,10 @@ def main():
     ap.add_argument("--lat", type=float, default=21.0285)
     ap.add_argument("--lon", type=float, default=105.8542)
     ap.add_argument("--device", choices=DEVICES, default="pw2", help="pw2 (758x1024), pw3 (1072x1448), basic (600x800)")
-    ap.add_argument("--rss", default="https://vnexpress.net/rss/tin-moi-nhat.rss", help="địa chỉ RSS, để trống để tắt tin tức")
-    ap.add_argument("--headlines", type=int, default=5)
+    ap.add_argument("--rss", default="https://vnexpress.net/rss/thoi-su.rss,https://vnexpress.net/rss/the-gioi.rss,https://vnexpress.net/rss/khoa-hoc-cong-nghe.rss",
+                    help="địa chỉ RSS thời sự, thế giới, khoa học công nghệ (phân cách bằng dấu phẩy)")
+    ap.add_argument("--headlines", type=int, default=1,
+                    help="số tiêu đề lấy từ mỗi mục RSS (mặc định 1)")
     ap.add_argument("--out", default="dashboard.png")
     ap.add_argument("--serve", action="store_true", help="chạy máy chủ HTTP và tự cập nhật")
     ap.add_argument("--port", type=int, default=8080)
