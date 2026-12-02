@@ -1,7 +1,7 @@
 # Dashboard Kindle tự cập nhật qua GitHub (chỉ hiện khi không đọc sách)
 
 Cách hoạt động
-- GitHub Actions chạy `dashboard.py` mỗi 30 phút, tạo `dashboard.png` và đăng lên GitHub Pages. Máy tính của bạn không cần bật.
+- GitHub Actions lên lịch chạy mỗi 30 phút (phút 07 và 37 UTC), tạo `dashboard.png` và đăng lên GitHub Pages. Máy tính của bạn không cần bật. Lịch của GitHub là best effort, có thể bị trễ hoặc bỏ lượt; lỗi kết nối tạm thời sẽ được thử lại tối đa 3 lần.
 - Dashboard hiển thị thời tiết hiện tại cùng dự báo 3 ngày tới, chỉ số AQI kèm khuyến cáo, ngày âm lịch cạnh ngày dương và tin tức; không vẽ biểu đồ.
 - Tin tức chia thành ba mục: thời sự, thế giới và khoa học công nghệ, lấy từ RSS VnExpress. Có thể đổi các nguồn theo thứ tự bằng tham số `--rss`, ngăn cách nhiều địa chỉ bằng dấu phẩy.
 - Kindle (đã jailbreak, có KUAL) chạy nền một script lắng nghe sự kiện của máy:

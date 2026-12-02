@@ -2,7 +2,7 @@ name: Update Kindle dashboard
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # mỗi 30 phút (giờ UTC, GitHub có thể trễ vài phút)
+    - cron: "7,37 * * * *"   # mỗi 30 phút, tránh phút 00/30 thường đông; GitHub có thể trễ
   workflow_dispatch:          # cho phép bấm chạy thủ công
   push:
     branches: [main]
@@ -19,6 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,6 +43,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

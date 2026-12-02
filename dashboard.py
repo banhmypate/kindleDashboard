@@ -9,6 +9,7 @@ Cần: Python 3.8+ và Pillow (pip install pillow). Thời tiết lấy từ Ope
 """
 import argparse, json, math, os, socket, threading, time
 import urllib.request, xml.etree.ElementTree as ET
+from urllib.error import HTTPError, URLError
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -50,8 +51,22 @@ def font(size, bold=False):
 
 def http_get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "kindle-dash/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return r.read()
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read()
+        except HTTPError as e:
+            if e.code not in (408, 429) and not 500 <= e.code < 600:
+                raise
+            error = e
+        except (URLError, TimeoutError) as e:
+            error = e
+
+        if attempt == 2:
+            raise error
+        delay = 2 ** (attempt + 1)
+        print("Lỗi kết nối, thử lại sau %d giây: %s" % (delay, error))
+        time.sleep(delay)
 
 
 # ---------------------------------------------------------------- dữ liệu
